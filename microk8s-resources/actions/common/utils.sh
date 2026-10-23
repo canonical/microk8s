@@ -982,6 +982,12 @@ is_apiserver_ready() {
   fi
 }
 
+is_apiserver_ready_via_kubelet() {
+  # Like is_apiserver_ready, but goes through kubelet.config: the local apiserver
+  # on control-plane nodes, apiserver-proxy on workers.
+  ${SNAP}/kubectl --kubeconfig=${SNAP_DATA}/credentials/kubelet.config get --raw='/readyz' &> /dev/null
+}
+
 start_all_containers() {
     for task in $("${SNAP}/microk8s-ctr.wrapper" task ls | $SNAP/bin/sed -n '1!p' | $SNAP/usr/bin/gawk '{print $1}')
     do

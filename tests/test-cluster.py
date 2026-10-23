@@ -1,6 +1,7 @@
 import string
 import random
 import time
+import json
 import pytest
 import os
 import datetime
@@ -653,6 +654,133 @@ class TestCluster(object):
                 raise
             attempt -= 1
             time.sleep(2)
+
+    def test_worker_node_runs_reconcile_hooks(self):
+        """
+        Regression test: a clustered (worker) node must still run the
+        node-local reconcile hooks (e.g. 10-pods-restart) via
+        apiservice-kicker, which only skips control-plane housekeeping on
+        clustered nodes. Without this, the worker never consumes
+        snapdata-mounts-need-reload after a refresh and its calico-node stays
+        pinned to the old snap revision (leading to CNI token Unauthorized).
+        """
+        print("Setting up a worker node for the reconcile-hooks test")
+        vm = VM(backend)
+        vm.setup(channel_to_test)
+        self.VM.append(vm)
+
+        vm_master = self.VM[0]
+        print("Adding machine {} to cluster".format(vm.vm_name))
+        add_node = vm_master.run("/snap/bin/microk8s.add-node")
+        endpoint = [ep for ep in add_node.decode().split() if ":25000/" in ep]
+        vm.run("/snap/bin/microk8s.join {} --worker".format(endpoint[0]))
+
+        # Wait for the worker to register and be Ready
+        print("Waiting for node to register")
+        attempt = 0
+        while attempt < 10:
+            try:
+                nodes = vm_master.run("/snap/bin/microk8s.kubectl get no")
+                if "NotReady" in nodes.decode() or vm.vm_name not in nodes.decode():
+                    time.sleep(5)
+                    attempt += 1
+                    continue
+                print(nodes.decode())
+                break
+            except (ChildProcessError, subprocess.CalledProcessError):
+                time.sleep(10)
+                attempt += 1
+                if attempt == 10:
+                    raise
+
+        # apiservice-kicker must stay active on the clustered node (it now
+        # only skips control-plane housekeeping, not the reconcile loop).
+        print("Checking daemon-apiserver-kicker is active on the worker")
+        active = False
+        for _ in range(12):
+            try:
+                out = vm.run("systemctl is-active snap.microk8s.daemon-apiserver-kicker.service")
+                if "active" in out.decode():
+                    active = True
+                    break
+            except (ChildProcessError, subprocess.CalledProcessError):
+                pass
+            time.sleep(5)
+        assert active, "daemon-apiserver-kicker is not active on the worker"
+
+        # The node-local reconcile hook must be installed on the worker.
+        try:
+            vm.run("test -e /var/snap/microk8s/common/hooks/reconcile.d/10-pods-restart")
+            hook_present = True
+        except (ChildProcessError, subprocess.CalledProcessError):
+            hook_present = False
+        assert hook_present, "reconcile.d/10-pods-restart missing on worker"
+
+        def get_worker_calico_pod_uid():
+            out = vm_master.run(
+                "/snap/bin/microk8s.kubectl -n kube-system get pod "
+                "-l k8s-app=calico-node --field-selector spec.nodeName={} -o json".format(
+                    vm.vm_name
+                )
+            )
+            pods = json.loads(out.decode()).get("items", [])
+            for pod in pods:
+                if pod.get("metadata", {}).get("deletionTimestamp"):
+                    continue
+                conditions = pod.get("status", {}).get("conditions") or []
+                if any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions):
+                    return pod["metadata"]["uid"]
+            return None
+
+        # Wait for the worker's calico-node pod to be Ready before triggering reconcile.
+        print("Waiting for calico-node pod on worker to be Ready")
+        initial_uid = None
+        for _ in range(24):
+            try:
+                initial_uid = get_worker_calico_pod_uid()
+                if initial_uid:
+                    break
+            except (ChildProcessError, subprocess.CalledProcessError, json.JSONDecodeError):
+                pass
+            time.sleep(5)
+        assert initial_uid, "calico-node pod on worker did not become Ready"
+
+        # A refresh drops snapdata-mounts-need-reload; the worker must consume it
+        # and restart its calico-node pod.
+        print("Confirming the worker consumes snapdata-mounts-need-reload")
+        lock = "/var/snap/microk8s/current/var/lock/snapdata-mounts-need-reload"
+        vm.run("touch {}".format(lock))
+        cleared = False
+        for _ in range(18):
+            time.sleep(5)
+            try:
+                vm.run("test -e {}".format(lock))
+            except (ChildProcessError, subprocess.CalledProcessError):
+                cleared = True
+                break
+        assert cleared, "worker did not clear snapdata-mounts-need-reload"
+
+        print("Confirming the worker calico-node pod was replaced and is Ready")
+        restarted = False
+        for _ in range(24):
+            try:
+                new_uid = get_worker_calico_pod_uid()
+                if new_uid and new_uid != initial_uid:
+                    restarted = True
+                    break
+            except (ChildProcessError, subprocess.CalledProcessError, json.JSONDecodeError):
+                pass
+            time.sleep(5)
+        assert restarted, "worker calico-node pod was not replaced (uid remained {})".format(
+            initial_uid
+        )
+
+        # Cleanup: leave the cluster and drop the VM (mirrors test_worker_node).
+        print("Leaving and removing worker node {}".format(vm.vm_name))
+        vm.run("/snap/bin/microk8s.leave")
+        vm_master.run("/snap/bin/microk8s.remove-node {}".format(vm.vm_name))
+        self.VM.remove(vm)
+        vm.release()
 
 
 class TestUpgradeCluster(object):
