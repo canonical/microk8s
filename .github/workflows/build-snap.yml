@@ -155,6 +155,37 @@ jobs:
           sudo "$MICROK8S_TEST_VENV/bin/pytest" \
             -s ./tests/test-cluster-agent.py
 
+  test-containerd-runc:
+    name: Test containerd and runc
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 45
+    steps:
+      - name: Checking out repo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Prepare test prerequisites
+        uses: ./.github/actions/test-prep
+      - name: Install MicroK8s
+        run: |
+          set -x
+          sudo snap install build/microk8s.snap --classic --dangerous
+          if grep -q "^confinement: strict" /snap/microk8s/current/meta/snap.yaml; then
+            sudo /snap/microk8s/current/connect-all-interfaces.sh
+          fi
+          sudo microk8s status --wait-ready --timeout 600
+      - name: Running containerd and runc tests
+        run: |
+          set -x
+          # the snap must be built with the confinement this branch declares
+          if grep -q "^confinement: strict" snap/snapcraft.yaml; then export STRICT="yes"; fi
+          sudo --preserve-env=STRICT \
+            "$MICROK8S_TEST_VENV/bin/pytest" -s -ra ./tests/test-containerd-runc.py
+      - name: Collecting logs on failure
+        if: failure()
+        run: |
+          sudo journalctl -k --no-pager | grep -i apparmor || true
+          sudo journalctl -u snap.microk8s.daemon-containerd --no-pager -n 300 || true
+
   test-airgap:
     name: Test airgap installation
     runs-on: ubuntu-latest

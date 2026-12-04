@@ -278,3 +278,11 @@ def is_ipv6_configured():
 
 def _get_process(name):
     return [p for p in psutil.process_iter() if name == p.name()]
+
+
+def get_service_pid(service):
+    """
+    Returns the main PID of a MicroK8s daemon, e.g. "containerd" for snap.microk8s.daemon-containerd
+    """
+    cmd = "systemctl show -p MainPID --value snap.microk8s.daemon-{}".format(service)
+    return int(check_output(cmd.split()).decode("utf8").strip())
