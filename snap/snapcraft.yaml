@@ -302,6 +302,9 @@ parts:
       - python3-requests
       - python3-click
       - python3-dateutil
+      # python3.10 needs XML_SetHashSalt16Bytes, which the libexpat1 in core22 does not have yet.
+      # Remove this once core22 in the stable channel ships libexpat1 2.4.7-1ubuntu0.12 or later.
+      - libexpat1
     stage:
       - -usr/lib/python3.11
       - -usr/share/doc
