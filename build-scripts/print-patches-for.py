@@ -97,8 +97,9 @@ def get_patches_for(component: str, version_string: str, strict: bool) -> list:
         ]
         patch_version = find_suitable_patch_version(candidates, component_version)
         if patch_version is not None:
+            # `git am` applies patches in this order, so it must be deterministic
             patches.extend(
-                [p.resolve().as_posix() for p in (patches_dir / patch_version).iterdir()]
+                [p.resolve().as_posix() for p in sorted((patches_dir / patch_version).iterdir())]
             )
 
     return patches
