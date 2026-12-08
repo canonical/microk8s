@@ -14,6 +14,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Install lxd
         run: |
+          sudo snap install lxd --channel=5.21/stable || sudo snap refresh lxd --channel=5.21/stable
           sudo lxd init --auto
           sudo usermod --append --groups lxd $USER
           # `newgrp` does not work in GitHub Actions; use `sudo --user` instead
