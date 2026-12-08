@@ -7,13 +7,14 @@ on:
 jobs:
   build:
     name: Create snap package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checking out repo
         uses: actions/checkout@v4
       - name: Install lxd
         run: |
+          sudo snap install lxd --channel=5.21/stable || sudo snap refresh lxd --channel=5.21/stable
           sudo lxd init --auto
           sudo usermod --append --groups lxd $USER
           # `newgrp` does not work in GitHub Actions; use `sudo --user` instead
@@ -26,7 +27,7 @@ jobs:
         run: sudo iptables -I DOCKER-USER -j ACCEPT
       - name: Install snapcraft
         run: |
-          sudo snap install snapcraft --classic
+          sudo snap install snapcraft --classic --channel=8.x/stable
       - name: Install snapd from candidate
         run: |
           # TODO(neoaggelos): revert this after latest/beta is working again
@@ -43,7 +44,7 @@ jobs:
 
   test-upgrade:
     name: Upgrade path test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -53,11 +54,14 @@ jobs:
         uses: ./.github/actions/test-prep
       - name: Running upgrade path test
         run: |
-          sudo -E UPGRADE_MICROK8S_FROM=1.33/edge UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap pytest -s ./tests/test-upgrade-path.py
+          sudo -E env \
+            UPGRADE_MICROK8S_FROM=1.33/edge \
+            UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap \
+            "$MICROK8S_TEST_VENV/bin/pytest" -s ./tests/test-upgrade-path.py
 
   test-addons-core:
     name: Test core addons
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 60
     env:
@@ -81,11 +85,13 @@ jobs:
           export POD_GATEWAY="10.200.0.1"
           export SKIP_PROMETHEUS="False"
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
-          sudo -E bash -c "cd /var/snap/microk8s/common/addons/core/tests; pytest -s -ra test-addons.py"
+          sudo -E bash -c \
+            "cd /var/snap/microk8s/common/addons/core/tests && \
+             exec \"$MICROK8S_TEST_VENV/bin/pytest\" -s -ra test-addons.py"
 
   test-addons-community:
     name: Test community addons
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 60
     steps:
@@ -101,11 +107,13 @@ jobs:
           sudo snap install build/microk8s.snap --classic --dangerous
           sudo microk8s enable community
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
-          sudo -E bash -c "cd /var/snap/microk8s/common/addons/community/; pytest -s -ra ./tests/"
+          sudo -E bash -c \
+            "cd /var/snap/microk8s/common/addons/community && \
+             exec \"$MICROK8S_TEST_VENV/bin/pytest\" -s -ra ./tests/"
 
   test-addons-core-upgrade:
     name: Test core addons upgrade
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -119,11 +127,15 @@ jobs:
         run: |
           set -x
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
-          sudo -E bash -c "UPGRADE_MICROK8S_FROM=1.33/edge UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap pytest -s ./tests/test-upgrade.py"
+
+          sudo -E env \
+            UPGRADE_MICROK8S_FROM=1.33/edge \
+            UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap \
+            "$MICROK8S_TEST_VENV/bin/pytest" -s ./tests/test-upgrade.py
 
   test-cluster-agent:
     name: Cluster agent health check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -135,11 +147,12 @@ jobs:
         run: |
           set -x
           sudo snap install build/microk8s.snap --classic --dangerous
-          sudo -E bash -c "pytest -s ./tests/test-cluster-agent.py"
+          sudo -E "$MICROK8S_TEST_VENV/bin/pytest" \
+            -s ./tests/test-cluster-agent.py
 
   test-airgap:
     name: Test airgap installation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -163,7 +176,7 @@ jobs:
     name: Security scan
     outputs:
       sarif_files: ${{ steps.get_sarif_files.outputs.sarif-files }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -207,7 +220,7 @@ jobs:
 
   upload_sarifs_matrix:
     needs: security-scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: true
       matrix:
