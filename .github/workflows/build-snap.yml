@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     name: Create snap package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checking out repo
@@ -43,7 +43,7 @@ jobs:
 
   test-upgrade:
     name: Upgrade path test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -60,7 +60,7 @@ jobs:
 
   test-addons-core:
     name: Test core addons
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 60
     env:
@@ -90,7 +90,7 @@ jobs:
 
   test-addons-community:
     name: Test community addons
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 60
     steps:
@@ -112,7 +112,7 @@ jobs:
 
   test-addons-core-upgrade:
     name: Test core addons upgrade
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -134,7 +134,7 @@ jobs:
 
   test-cluster-agent:
     name: Cluster agent health check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -151,7 +151,7 @@ jobs:
 
   test-airgap:
     name: Test airgap installation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -175,7 +175,7 @@ jobs:
     name: Security scan
     outputs:
       sarif_files: ${{ steps.get_sarif_files.outputs.sarif-files }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 30
     steps:
@@ -219,7 +219,7 @@ jobs:
 
   upload_sarifs_matrix:
     needs: security-scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: true
       matrix:
