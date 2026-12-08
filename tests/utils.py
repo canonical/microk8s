@@ -17,21 +17,26 @@ def get_arch():
     return arch_translate[platform.machine()]
 
 
-def run_until_success(cmd, timeout_insec=60, err_out=None):
+def run_until_success(cmd, timeout_insec=60, err_out=None, input=None):
     """
     Run a command until it succeeds or times out.
     Args:
-        cmd: Command to run
+        cmd: Command to run, as a string or a list of arguments
         timeout_insec: Time out in seconds
         err_out: If command fails and this is the output, return.
+        input: Text passed to the command on stdin
 
     Returns: The string output of the command
 
     """
+    if isinstance(cmd, str):
+        cmd = cmd.split()
+    # check_output(input=None) would give the command an empty stdin, so only pass input when set
+    stdin = {"input": input.encode()} if input is not None else {}
     deadline = datetime.datetime.now() + datetime.timedelta(seconds=timeout_insec)
     while True:
         try:
-            output = check_output(cmd.split()).strip().decode("utf8")
+            output = check_output(cmd, **stdin).strip().decode("utf8")
             return output.replace("\\n", "\n")
         except CalledProcessError as err:
             output = err.output.strip().decode("utf8").replace("\\n", "\n")
@@ -44,19 +49,34 @@ def run_until_success(cmd, timeout_insec=60, err_out=None):
             time.sleep(3)
 
 
-def kubectl(cmd, timeout_insec=300, err_out=None):
+def kubectl(cmd, timeout_insec=300, err_out=None, input=None):
     """
     Do a kubectl <cmd>
     Args:
-        cmd: left part of kubectl <left_part> command
+        cmd: left part of kubectl <left_part> command, as a string or a list of arguments
         timeout_insec: timeout for this job
         err_out: If command fails and this is the output, return.
+        input: Text passed to kubectl on stdin
 
     Returns: the kubectl response in a string
 
     """
-    cmd = "/snap/bin/microk8s.kubectl " + cmd
-    return run_until_success(cmd, timeout_insec, err_out)
+    if isinstance(cmd, str):
+        cmd = cmd.split()
+    return run_until_success(["/snap/bin/microk8s.kubectl", *cmd], timeout_insec, err_out, input)
+
+
+def ctr(cmd, timeout_insec=300):
+    """
+    Do a ctr <cmd>, in the k8s.io namespace
+    Args:
+        cmd: left part of ctr <left_part> command
+        timeout_insec: timeout for this job
+
+    Returns: the ctr response in a string
+
+    """
+    return run_until_success("/snap/bin/microk8s.ctr " + cmd, timeout_insec)
 
 
 def docker(cmd):
@@ -88,6 +108,23 @@ def kubectl_get(target, timeout_insec=300):
     cmd = "get -o yaml " + target
     output = kubectl(cmd, timeout_insec)
     return yaml.safe_load(output)
+
+
+def kubectl_logs(pod, namespace, container=None, timeout_insec=300):
+    """
+    Return the logs of a pod, or of one of its containers
+    """
+    cmd = "logs -n {} {}".format(namespace, pod)
+    if container:
+        cmd += " -c {}".format(container)
+    return kubectl(cmd, timeout_insec)
+
+
+def delete_pod(pod, namespace, timeout_insec=120):
+    """
+    Delete a pod and wait until it is gone
+    """
+    kubectl("delete po {} -n {} --timeout={}s".format(pod, namespace, timeout_insec), timeout_insec)
 
 
 def wait_for_pod_state(
@@ -127,6 +164,30 @@ def wait_for_pod_state(
             elif state == desired_state:
                 break
         time.sleep(3)
+
+
+def get_container_id(pod, namespace):
+    """
+    Returns the containerd ID of the pod's first container, or "" if it has none yet
+    """
+    status = kubectl_get("po {} -n {}".format(pod, namespace))["status"]
+    container_status = status.get("containerStatuses", [{}])[0]
+    # containerID looks like containerd://<id>
+    return container_status.get("containerID", "").split("://")[-1]
+
+
+def wait_for_new_container(pod, namespace, old_id, timeout_insec=300):
+    """
+    Wait until the pod runs a container other than old_id
+    """
+    deadline = datetime.datetime.now() + datetime.timedelta(seconds=timeout_insec)
+    while get_container_id(pod, namespace) in ("", old_id):
+        if datetime.datetime.now() > deadline:
+            raise TimeoutError(
+                f"Pod {pod} did not get a new container after {timeout_insec} seconds"
+            )
+        time.sleep(3)
+    wait_for_pod_state(pod, namespace, "running", timeout_insec=timeout_insec)
 
 
 def wait_for_installation(cluster_nodes=1, timeout_insec=360):
@@ -278,3 +339,31 @@ def is_ipv6_configured():
 
 def _get_process(name):
     return [p for p in psutil.process_iter() if name == p.name()]
+
+
+def get_service_pid(service):
+    """
+    Returns the main PID of a MicroK8s daemon, e.g. "containerd" for snap.microk8s.daemon-containerd
+    """
+    cmd = "systemctl show -p MainPID --value snap.microk8s.daemon-{}".format(service)
+    return int(check_output(cmd.split()).decode("utf8").strip())
+
+
+def wait_for_containerd(timeout_insec=180):
+    """
+    Wait until the containerd service is active and answers requests
+    """
+    run_until_success("systemctl is-active snap.microk8s.daemon-containerd", timeout_insec)
+    ctr("version", timeout_insec)
+
+
+def get_container_pid(container_id):
+    """
+    Returns the PID of a container's main process as seen by containerd,
+    or None if containerd has no running task for it
+    """
+    for line in ctr("task ls").splitlines()[1:]:
+        task, pid, status = line.split()
+        if task == container_id and status == "RUNNING":
+            return int(pid)
+    return None
