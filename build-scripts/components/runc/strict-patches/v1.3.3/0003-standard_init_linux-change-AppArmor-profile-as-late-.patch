@@ -1,15 +1,29 @@
-From 7f91e445a8731856e2d22b2295d8438e07cf2bf7 Mon Sep 17 00:00:00 2001
+From 8a99c3c41b706cdbe687c035cfa3146a649a26bd Mon Sep 17 00:00:00 2001
 From: Alberto Mardegan <mardy@users.sourceforge.net>
-Date: Thu, 17 Jun 2021 14:31:35 +0300
+Date: Thu, 18 Jun 2026 10:41:03 +0300
 Subject: [PATCH 3/3] standard_init_linux: change AppArmor profile as late as
  possible
 
+Apply the AppArmor profile (and set NoNewPrivileges) after
+finalizeNamespace rather than before it, mirroring the ordering already
+used in setns_init_linux.
+
+With runc's immediate profile change (aa_change_profile instead of
+aa_change_onexec), relabelling the calling thread before finalizeNamespace
+runs setuid(2) leaves the Go runtime's sibling threads under the old
+profile. glibc's NPTL setxid broadcast (SIGRTMIN+1) then crosses two
+AppArmor profiles and is denied by AppArmor 4.x, breaking container
+creation for pods with allowPrivilegeEscalation: false (NoNewPrivileges).
+
+Performing setuid(2) while all threads still share a single profile keeps
+the broadcast intra-profile. NoNewPrivileges must still be set after the
+profile change, as the kernel forbids switching profile once it is set.
 ---
- libcontainer/standard_init_linux.go | 17 ++++++++---------
- 1 file changed, 8 insertions(+), 9 deletions()
+ libcontainer/standard_init_linux.go | 23 +++++++++++++++--------
+ 1 file changed, 15 insertions(+), 8 deletions(-)
 
 diff --git a/libcontainer/standard_init_linux.go b/libcontainer/standard_init_linux.go
-index 21516bd3..a1b2c3d4 100644
+index 0e96dcf..1f929f4 100644
 --- a/libcontainer/standard_init_linux.go
 +++ b/libcontainer/standard_init_linux.go
 @@ -128,9 +128,6 @@ func (l *linuxStandardInit) Init() error {
@@ -22,7 +36,7 @@ index 21516bd3..a1b2c3d4 100644
  
  	if err := sys.WriteSysctls(l.config.Config.Sysctl); err != nil {
  		return err
-@@ -147,11 +144,6 @@ func (l *linuxStandardInit) Init() error {
+@@ -149,11 +146,6 @@ func (l *linuxStandardInit) Init() error {
  	if err != nil {
  		return fmt.Errorf("can't get pdeath signal: %w", err)
  	}
@@ -34,10 +48,17 @@ index 21516bd3..a1b2c3d4 100644
  
  	if err := setupScheduler(l.config); err != nil {
  		return err
-@@ -167,6 +159,14 @@ func (l *linuxStandardInit) Init() error {
- 	if err := syncParentReady(l.pipe); err != nil {
- 		return fmt.Errorf("sync ready: %w", err)
+@@ -194,6 +186,21 @@ func (l *linuxStandardInit) Init() error {
+ 	if err := pdeath.Restore(); err != nil {
+ 		return fmt.Errorf("can't restore pdeath signal: %w", err)
  	}
++	// Apply the AppArmor profile and set NoNewPrivileges as late as possible,
++	// after finalizeNamespace has changed the user/group. Doing the setuid(2)
++	// while all of the Go runtime's threads still share a single AppArmor
++	// profile keeps glibc's NPTL setxid broadcast (SIGRTMIN+1) intra-profile;
++	// relabelling earlier splits the threads across two profiles and the
++	// broadcast is then denied by AppArmor. NNP must follow the profile
++	// change, as the kernel forbids switching profile once NNP is set.
 +	if err := apparmor.ApplyProfile(l.config.AppArmorProfile); err != nil {
 +		return fmt.Errorf("apply apparmor profile: %w", err)
 +	}
@@ -46,8 +67,9 @@ index 21516bd3..a1b2c3d4 100644
 +			return fmt.Errorf("set nonewprivileges: %w", err)
 +		}
 +	}
- 	if err := selinux.SetExecLabel(l.config.ProcessLabel); err != nil {
- 		return fmt.Errorf("can't set process label: %w", err)
- 	}
+ 
+ 	// In case we have any StartContainer hooks to run, and they don't
+ 	// have environment configured explicitly, make sure they will be run
 -- 
-2.49.0
+2.53.0
+
