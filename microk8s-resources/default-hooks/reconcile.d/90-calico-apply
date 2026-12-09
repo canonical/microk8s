@@ -6,8 +6,7 @@ use_snap_env
 
 KUBECTL="${SNAP}/microk8s-kubectl.wrapper"
 
-if ! [ -e "${SNAP_DATA}/var/lock/clustered.lock" ] &&
-   [ -e "${SNAP_DATA}/args/cni-network/cni.yaml" ] &&
+if [ -e "${SNAP_DATA}/args/cni-network/cni.yaml" ] &&
    [ -e "${SNAP_DATA}/var/lock/ha-cluster" ] &&
    ! [ -e "${SNAP_DATA}/var/lock/cni-loaded" ]
 then

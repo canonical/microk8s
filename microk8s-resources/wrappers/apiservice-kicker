@@ -8,12 +8,12 @@ use_snap_env
 
 if [ -e ${SNAP_DATA}/var/lock/clustered.lock ]
 then
-  # Worker node: skip control-plane housekeeping, only run reconcile hooks
-  echo "api service kicker on a worker node: only running reconcile hooks"
+  # Worker node: skip control-plane housekeeping, only run node-local reconcile hooks
+  echo "api service kicker on a worker node: only running node-local reconcile hooks"
   while true
   do
     sleep 5
-    $SNAP/usr/bin/python3 $SNAP/scripts/run-lifecycle-hooks.py reconcile || true
+    $SNAP/usr/bin/python3 $SNAP/scripts/run-lifecycle-hooks.py reconcile-node || true
   done
 fi
 
@@ -81,7 +81,8 @@ do
       fi
     fi
 
-    # Run reconcile hooks
+    # Run reconcile hooks: node-local first, then cluster-wide
+    $SNAP/usr/bin/python3 $SNAP/scripts/run-lifecycle-hooks.py reconcile-node || true
     $SNAP/usr/bin/python3 $SNAP/scripts/run-lifecycle-hooks.py reconcile || true
 
     # If no local-registry-hosting documentation has been installed,
