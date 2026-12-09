@@ -2,7 +2,7 @@ name: Build and test MicroK8s snap
 
 on:
   pull_request:
-    branches: [1.35]
+    branches: [1.35-strict]
 
 jobs:
   build:
@@ -54,7 +54,8 @@ jobs:
       - name: Running upgrade path test
         run: |
           sudo env \
-            UPGRADE_MICROK8S_FROM=1.35/edge \
+            STRICT=yes \
+            UPGRADE_MICROK8S_FROM=1.35-strict/edge \
             UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap \
             "$MICROK8S_TEST_VENV/bin/pytest" -s ./tests/test-upgrade-path.py
 
@@ -71,20 +72,22 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Prepare test prerequisites
         uses: ./.github/actions/test-prep
-      - name: Running addons tests
+      - name: Running addons tests in strict mode
         env:
           UNDER_TIME_PRESSURE: ${{ !contains(github.event.pull_request.labels.*.name, 'run-all-tests') }}
         run: |
           set -x
-          sudo snap install build/microk8s.snap --classic --dangerous
+          sudo snap install build/microk8s.snap --dangerous
+          sudo /snap/microk8s/current/connect-all-interfaces.sh
+          sudo microk8s status --wait-ready --timeout 300
           ./tests/smoke-test.sh
           # The GitHub runner is using the 10.1.0.0/16 CIDR, which would conflict with
           # kube-ovn's default POD_CIDR. They have to be different.
+          export STRICT="yes"
           export POD_CIDR="10.200.0.0/16"
           export POD_GATEWAY="10.200.0.1"
-          export SKIP_PROMETHEUS="False"
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
-          sudo --preserve-env=UNDER_TIME_PRESSURE,POD_CIDR,POD_GATEWAY,SKIP_PROMETHEUS,COLUMNS bash -c \
+          sudo --preserve-env=UNDER_TIME_PRESSURE,STRICT,POD_CIDR,POD_GATEWAY,SKIP_PROMETHEUS,COLUMNS bash -c \
             "cd /var/snap/microk8s/common/addons/core/tests && \
              exec \"$MICROK8S_TEST_VENV/bin/pytest\" -s -ra test-addons.py"
 
@@ -104,9 +107,12 @@ jobs:
         run: |
           set -x
           sudo snap install build/microk8s.snap --classic --dangerous
+          sudo /snap/microk8s/current/connect-all-interfaces.sh
+          sudo microk8s status --wait-ready --timeout 300
           sudo microk8s enable community
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
-          sudo --preserve-env=UNDER_TIME_PRESSURE bash -c \
+          export STRICT="yes"
+          sudo --preserve-env=UNDER_TIME_PRESSURE,STRICT bash -c \
             "cd /var/snap/microk8s/common/addons/community && \
              exec \"$MICROK8S_TEST_VENV/bin/pytest\" -s -ra ./tests/"
 
@@ -126,9 +132,9 @@ jobs:
         run: |
           set -x
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
-
           sudo --preserve-env=UNDER_TIME_PRESSURE env \
-            UPGRADE_MICROK8S_FROM=1.35/edge \
+            STRICT=yes \
+            UPGRADE_MICROK8S_FROM=1.35-strict/edge \
             UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap \
             "$MICROK8S_TEST_VENV/bin/pytest" -s ./tests/test-upgrade.py
 
@@ -146,6 +152,7 @@ jobs:
         run: |
           set -x
           sudo snap install build/microk8s.snap --classic --dangerous
+          sudo /snap/microk8s/current/connect-all-interfaces.sh
           sudo "$MICROK8S_TEST_VENV/bin/pytest" \
             -s ./tests/test-cluster-agent.py
 
