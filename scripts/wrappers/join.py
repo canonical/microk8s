@@ -451,7 +451,21 @@ def store_base_kubelet_args(args_string):
     args_file = "{}/args/kubelet".format(snapdata_path)
     with open(args_file, "w") as fp:
         fp.write(args_string)
+        if not args_string.endswith("\n"):
+            fp.write("\n")
     try_set_file_permissions(args_file)
+
+
+def restore_containerd_kubelet_arg(args_string):
+    """
+    The --containerd kubelet flag was removed in Kubernetes 1.37, so MicroK8s control planes
+    running newer Kubernetes versions do not send it. The 1.36 kubelet needs it to find
+    the containerd socket, so it has to be restored if it is missing.
+
+    :param args_string: the kubelet arguments
+    """
+    if not any(line.lstrip().startswith("--containerd") for line in args_string.splitlines()):
+        set_arg("--containerd", "${SNAP_COMMON}/run/containerd.sock", "kubelet")
 
 
 def update_kubelet_node_ip(args_string, hostname_override):
@@ -769,6 +783,7 @@ def join_dqlite_worker_node(info, master_ip, master_port, token):
     store_base_kubelet_args(info["kubelet_args"])
     update_kubelet_node_ip(info["kubelet_args"], hostname_override)
     update_kubelet_hostname_override(info["kubelet_args"])
+    restore_containerd_kubelet_arg(info["kubelet_args"])
     update_cert_auth_kubeproxy(token, master_ip, master_port)
     update_cert_auth_kubelet(token, master_ip, master_port)
     subprocess.check_call(
@@ -821,6 +836,7 @@ def join_dqlite_master_node(info, master_ip):
     store_base_kubelet_args(info["kubelet_args"])
     update_kubelet_node_ip(info["kubelet_args"], hostname_override)
     update_kubelet_hostname_override(info["kubelet_args"])
+    restore_containerd_kubelet_arg(info["kubelet_args"])
     store_callback_token(info["callback_token"])
 
     if "etcd_servers" in info:
@@ -882,6 +898,7 @@ def join_etcd(connection_parts, verify=True):
 
     store_base_kubelet_args(info["kubelet_args"])
     update_kubelet_hostname_override(info["kubelet_args"])
+    restore_containerd_kubelet_arg(info["kubelet_args"])
     hostname_override = None
     if "hostname_override" in info:
         hostname_override = info["hostname_override"]
