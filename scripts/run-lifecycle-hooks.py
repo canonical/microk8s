@@ -13,6 +13,9 @@ TIMEOUT = 120
 @click.argument("hook")
 def main(hook: str):
     hooks_dir = SNAP_COMMON / "hooks" / f"{hook}.d"
+    if not hooks_dir.is_dir():
+        # e.g. a new hook dir that the configure hook has not installed yet after a refresh
+        return
     hooks = os.listdir(hooks_dir)
     for hook in sorted(hooks):
         try:

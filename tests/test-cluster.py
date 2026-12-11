@@ -702,6 +702,7 @@ class TestUpgradeCluster(object):
             branch = "-" + branch if branch != "" else ""
             older_version = major + "." + minor + branch + "/" + "stable"
             print("Old version is {}".format(older_version))
+            type(self).older_version = older_version
 
             type(self).VM = []
             if not reuse_vms:
@@ -794,3 +795,77 @@ class TestUpgradeCluster(object):
                 attempt += 1
                 if attempt == 10:
                     raise
+
+    def test_worker_pods_follow_refresh(self):
+        """
+        Regression test for #5583: after a refresh, pods on a worker node that
+        bind-mount snap data (e.g. calico-node) must be recreated so they mount the
+        new revision instead of staying pinned to the old one.
+        """
+        master = self.VM[0]
+        worker = VM(backend)
+        worker.setup(self.older_version)
+        self.VM.append(worker)
+
+        print("Joining {} as a worker".format(worker.vm_name))
+        add_node = master.run("/snap/bin/microk8s.add-node")
+        endpoint = [ep for ep in add_node.decode().split() if ":25000/" in ep]
+        worker.run("/snap/bin/microk8s.join {} --worker".format(endpoint[0]))
+
+        def wait_for_worker_calico_ready():
+            cmd = (
+                "/snap/bin/microk8s.kubectl -n kube-system wait --for=condition=Ready pod "
+                "-l k8s-app=calico-node --field-selector spec.nodeName={} --timeout=10s"
+            ).format(worker.vm_name)
+            for _ in range(30):
+                try:
+                    master.run(cmd)
+                    return
+                except (ChildProcessError, subprocess.CalledProcessError):
+                    time.sleep(10)
+            pytest.fail("calico-node on {} did not become Ready".format(worker.vm_name))
+
+        def worker_calico_pods():
+            return (
+                master.run(
+                    "/snap/bin/microk8s.kubectl -n kube-system get pod -l k8s-app=calico-node "
+                    "--field-selector spec.nodeName={} -o name".format(worker.vm_name)
+                )
+                .decode()
+                .split()
+            )
+
+        # calico-node must be running on the old revision before the refresh,
+        # otherwise it would start on the new revision and the test would pass vacuously.
+        wait_for_worker_calico_ready()
+        old_pods = worker_calico_pods()
+        old_rev = worker.run("readlink /var/snap/microk8s/current").decode().strip()
+
+        # Control plane first: the kubelet must not be newer than the apiserver.
+        print("Refreshing {} and {} to {}".format(master.vm_name, worker.vm_name, channel_to_test))
+        master.run("snap refresh microk8s --channel {}".format(channel_to_test))
+        master.run("/snap/bin/microk8s.status --wait-ready --timeout 120")
+        worker.run("snap refresh microk8s --channel {}".format(channel_to_test))
+
+        rev = worker.run("readlink /var/snap/microk8s/current").decode().strip()
+        assert rev != old_rev, "refresh did not change the snap revision ({})".format(rev)
+
+        # The old pod object is removed only after kubelet has stopped its containers.
+        print("Waiting for calico-node on the worker to be replaced")
+        for _ in range(30):
+            try:
+                if not set(old_pods) & set(worker_calico_pods()):
+                    break
+            except (ChildProcessError, subprocess.CalledProcessError):
+                pass
+            time.sleep(10)
+        else:
+            pytest.fail("calico-node pod on the worker was not replaced")
+        wait_for_worker_calico_ready()
+
+        # The pod spec always says /var/snap/microk8s/current/...; the symlink is resolved once,
+        # when the container starts, so the running process shows which revision it got.
+        pid = worker.run("pgrep -n calico-node").decode().strip()
+        mounts = worker.run("cat /proc/{}/mountinfo".format(pid)).decode()
+        expected = "/microk8s/{}/args/cni-network".format(rev)
+        assert expected in mounts, "new calico-node pod does not mount {}".format(expected)
