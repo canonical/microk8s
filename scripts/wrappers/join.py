@@ -454,6 +454,17 @@ def store_base_kubelet_args(args_string):
     try_set_file_permissions(args_file)
 
 
+def remove_deprecated_kubelet_args():
+    """
+    Remove kubelet arguments that were removed in newer Kubernetes versions. MicroK8s control
+    planes running older Kubernetes versions still send them in the join response.
+
+    --containerd: removed in Kubernetes 1.37.
+    """
+    for arg in ["--containerd"]:
+        set_arg(arg, None, "kubelet")
+
+
 def update_kubelet_node_ip(args_string, hostname_override):
     """
     Update the kubelet --node-ip argument if it was set on the node that we join.
@@ -769,6 +780,7 @@ def join_dqlite_worker_node(info, master_ip, master_port, token):
     store_base_kubelet_args(info["kubelet_args"])
     update_kubelet_node_ip(info["kubelet_args"], hostname_override)
     update_kubelet_hostname_override(info["kubelet_args"])
+    remove_deprecated_kubelet_args()
     update_cert_auth_kubeproxy(token, master_ip, master_port)
     update_cert_auth_kubelet(token, master_ip, master_port)
     subprocess.check_call(
@@ -821,6 +833,7 @@ def join_dqlite_master_node(info, master_ip):
     store_base_kubelet_args(info["kubelet_args"])
     update_kubelet_node_ip(info["kubelet_args"], hostname_override)
     update_kubelet_hostname_override(info["kubelet_args"])
+    remove_deprecated_kubelet_args()
     store_callback_token(info["callback_token"])
 
     if "etcd_servers" in info:
@@ -882,6 +895,7 @@ def join_etcd(connection_parts, verify=True):
 
     store_base_kubelet_args(info["kubelet_args"])
     update_kubelet_hostname_override(info["kubelet_args"])
+    remove_deprecated_kubelet_args()
     hostname_override = None
     if "hostname_override" in info:
         hostname_override = info["hostname_override"]

@@ -8,8 +8,11 @@ use_snap_env
 if grep -qE '^[[:space:]]*--containerd([=[:space:]])' "${SNAP_DATA}/args/kubelet"
 then
   echo "Removing obsolete kubelet --containerd argument"
-  skip_opt_in_config containerd kubelet
-  snapctl restart "${SNAP_NAME}.daemon-kubelite"
+  skip_opt_in_local_config containerd kubelet
+  if [ ! -e "${SNAP_DATA}/var/lock/stopped.lock" ]
+  then
+    snapctl restart "${SNAP_NAME}.daemon-kubelite"
+  fi
 fi
 
 # Run post-refresh hooks
