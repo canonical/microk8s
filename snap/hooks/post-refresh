@@ -4,5 +4,17 @@
 
 use_snap_env
 
+# The --containerd kubelet flag was removed in Kubernetes 1.37. Nodes downgrading from 1.37
+# do not have it, but the 1.36 kubelet needs it to find the containerd socket.
+if ! grep -qE '^[[:space:]]*--containerd([=[:space:]])' "${SNAP_DATA}/args/kubelet"
+then
+  echo "Restoring kubelet --containerd argument"
+  refresh_opt_in_local_config containerd '${SNAP_COMMON}/run/containerd.sock' kubelet
+  if [ ! -e "${SNAP_DATA}/var/lock/stopped.lock" ]
+  then
+    snapctl restart "${SNAP_NAME}.daemon-kubelite"
+  fi
+fi
+
 # Run post-refresh hooks
 $SNAP/usr/bin/python3 $SNAP/scripts/run-lifecycle-hooks.py post-refresh || true
