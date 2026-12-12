@@ -1,6 +1,7 @@
 import os
 import stat
 import shutil
+import subprocess
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -21,7 +22,13 @@ from addons import (
     validate_addons_file,
     validate_addons_repo,
 )
-from common.utils import parse_xable_addon_args, get_available_addons
+from common.utils import (
+    ensure_ready,
+    get_available_addons,
+    get_status,
+    parse_xable_addon_args,
+    unprotected_xable,
+)
 
 ADDONS = [
     ("core", "addon1"),
@@ -320,3 +327,67 @@ def test_update_rollbacks_repo_on_validation_error(
         validate_addons_repo_mock.assert_called_once_with(repo_dir)
         git_current_commit_mock.assert_called_once_with(repo_dir)
         git_rollback_mock.assert_called_once_with(git_current_commit_mock.return_value, repo_dir)
+
+
+@patch("common.utils.wait_for_ready", return_value=True)
+def test_ensure_ready_succeeds(mock_wait):
+    ensure_ready(timeout=15, with_ready_node=False)
+    mock_wait.assert_called_once_with(timeout=15, with_ready_node=False)
+
+
+@patch("common.utils.wait_for_ready", return_value=False)
+def test_ensure_ready_exits_when_not_ready(mock_wait, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        ensure_ready(timeout=15, with_ready_node=False)
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "MicroK8s is not ready" in captured.err
+    mock_wait.assert_called_once_with(timeout=15, with_ready_node=False)
+
+
+@pytest.mark.parametrize(
+    "failing_fn", ["common.utils.kubectl_get", "common.utils.kubectl_get_clusterroles"]
+)
+def test_get_status_handles_called_process_error(failing_fn):
+    addons = [{"repository": "core", "name": "dns", "check_status": "pod/coredns"}]
+    with (
+        patch("common.utils.kubectl_get", return_value="pod/coredns-abc 1/1 Running"),
+        patch("common.utils.kubectl_get_clusterroles", return_value=""),
+        patch(failing_fn, side_effect=subprocess.CalledProcessError(1, "kubectl")),
+    ):
+        enabled, disabled = get_status(addons, isReady=True)
+    assert enabled == []
+    assert disabled == []
+
+
+@patch("common.utils.kubectl_get", return_value="pod/coredns-abc 1/1 Running")
+@patch("common.utils.kubectl_get_clusterroles", return_value="")
+def test_get_status_success(mock_clusterroles, mock_kubectl):
+    addon = {"repository": "core", "name": "dns", "check_status": "pod/coredns"}
+    enabled, disabled = get_status([addon], isReady=True)
+    assert enabled == [addon]
+    assert disabled == []
+
+
+@pytest.mark.parametrize("wait_results", [[False], [True, False], [True, True, False]])
+@patch("common.utils.subprocess.run", return_value=Mock(returncode=0))
+@patch("common.utils.snap_common", return_value=Path("/snap/microk8s/common"))
+@patch("common.utils.get_status", return_value=([], []))
+@patch(
+    "common.utils.get_available_addons",
+    return_value=[{"repository": "core", "name": "dns", "check_status": "pod/coredns"}],
+)
+@patch("common.utils.get_current_arch", return_value="amd64")
+def test_unprotected_xable_fails_cleanly_when_cluster_not_ready(
+    mock_arch,
+    mock_available,
+    mock_status,
+    mock_snap_common,
+    mock_run,
+    wait_results,
+):
+    with patch("common.utils.wait_for_ready", side_effect=wait_results) as mock_wait:
+        with pytest.raises(SystemExit) as exc_info:
+            unprotected_xable("enable", ["core/dns"])
+    assert exc_info.value.code == 1
+    assert mock_wait.call_count == len(wait_results)

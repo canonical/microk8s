@@ -3,11 +3,11 @@
 import click
 
 from common.utils import (
+    ensure_ready,
     ensure_started,
     exit_if_no_permission,
     is_cluster_locked,
     check_help_flag,
-    wait_for_ready,
     xable,
 )
 
@@ -32,7 +32,7 @@ def enable(addons) -> None:
     is_cluster_locked()
     exit_if_no_permission()
     ensure_started()
-    wait_for_ready(timeout=30, with_ready_node=False)
+    ensure_ready(timeout=30, with_ready_node=False)
 
     xable("enable", addons)
 

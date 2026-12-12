@@ -198,6 +198,16 @@ def wait_for_ready(timeout, with_ready_node=True):
             time.sleep(2)
 
 
+def ensure_ready(timeout=30, with_ready_node=False):
+    """Wait for the cluster to become ready or exit cleanly with an error."""
+    if not wait_for_ready(timeout=timeout, with_ready_node=with_ready_node):
+        click.echo(
+            "MicroK8s is not ready. Please see 'microk8s status' or wait until the cluster is ready.",
+            err=True,
+        )
+        sys.exit(1)
+
+
 def exit_if_no_root():
     """
     Exit if the user is not root
@@ -507,9 +517,11 @@ def unprotected_xable(action: str, addon_args: list):
     the script names.
 
     :param action: "enable" or "disable"
-    :param addons: List of addons to enable. Each addon may be prefixed with `repository/`
-                   to specify which addon repository it will be sourced from.
+    :param addon_args: List of addons to enable. Each addon may be prefixed with `repository/`
+                       to specify which addon repository it will be sourced from.
     """
+    ensure_ready(timeout=30, with_ready_node=False)
+
     available_addons_info = get_available_addons(get_current_arch())
     enabled_addons_info, disabled_addons_info = get_status(available_addons_info, True)
     if action == "enable":
@@ -541,13 +553,13 @@ def unprotected_xable(action: str, addon_args: list):
             click.echo("Addon {}/{} is already {}d".format(repo_name, addon_name, action))
             continue
 
-        wait_for_ready(timeout=30, with_ready_node=False)
+        ensure_ready(timeout=30, with_ready_node=False)
         p = subprocess.run(
             [snap_common() / "addons" / repo_name / "addons" / addon_name / action, *args]
         )
         if p.returncode:
             sys.exit(p.returncode)
-        wait_for_ready(timeout=30, with_ready_node=False)
+        ensure_ready(timeout=30, with_ready_node=False)
 
 
 def is_enabled(addon, item):
@@ -562,10 +574,15 @@ def get_status(available_addons, isReady):
     enabled = []
     disabled = []
     if isReady:
-        # 'all' does not include ingress
-        kube_output = kubectl_get("all,ingress,ingressclass")
-        cluster_output = kubectl_get_clusterroles()
-        kube_output = kube_output + cluster_output
+        try:
+            # 'all' does not include ingress
+            kube_output = kubectl_get("all,ingress,ingressclass")
+            cluster_output = kubectl_get_clusterroles()
+            kube_output = kube_output + cluster_output
+        except Exception as e:
+            LOG.error("Failed to query cluster resources: %s", e)
+            return enabled, disabled
+
         for addon in available_addons:
             found = False
             for row in kube_output.split("\n"):
