@@ -2,8 +2,7 @@ name: Build and test MicroK8s snap
 
 on:
   pull_request:
-    branches:
-      - master
+    branches: [1.37]
 
 jobs:
   build:
@@ -55,7 +54,7 @@ jobs:
       - name: Running upgrade path test
         run: |
           sudo env \
-            UPGRADE_MICROK8S_FROM=latest/edge \
+            UPGRADE_MICROK8S_FROM=1.37/edge \
             UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap \
             "$MICROK8S_TEST_VENV/bin/pytest" -s ./tests/test-upgrade-path.py
 
@@ -129,7 +128,7 @@ jobs:
           export UNDER_TIME_PRESSURE=${UNDER_TIME_PRESSURE@u}
 
           sudo --preserve-env=UNDER_TIME_PRESSURE env \
-            UPGRADE_MICROK8S_FROM=latest/edge \
+            UPGRADE_MICROK8S_FROM=1.37/edge \
             UPGRADE_MICROK8S_TO=$PWD/build/microk8s.snap \
             "$MICROK8S_TEST_VENV/bin/pytest" -s ./tests/test-upgrade.py
 
