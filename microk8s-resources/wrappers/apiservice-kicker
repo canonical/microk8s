@@ -64,10 +64,12 @@ do
 
         echo "cert change detected. Reconfiguring the kube-apiserver"
         rm -rf .srl
-        snapctl stop microk8s.daemon-kubelite
+        # Do not exit if one of these steps fails. The new certificates are already in place, so
+        # the next run of this script would not see a change, and kubelite would stay stopped.
+        snapctl stop microk8s.daemon-kubelite || echo "Failed to stop kubelite. Continuing."
         remove_all_containers
         kill_all_container_shims
-        snapctl restart microk8s.daemon-containerd
+        snapctl restart microk8s.daemon-containerd || echo "Failed to restart containerd. Continuing."
         snapctl start microk8s.daemon-kubelite
         start_all_containers
         restart_attempt=$[$restart_attempt+1]
